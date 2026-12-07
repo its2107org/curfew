@@ -45,13 +45,13 @@ jobs:
       - name: Send to TestFlight
         run: bundle exec fastlane release
       - name: Keep the build log
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: build-log-iphone
           path: |
             buildlog
-            *.ipa
+          retention-days: 3
 
   mac:
     name: Build the Mac helper and send to TestFlight
@@ -74,10 +74,10 @@ jobs:
       - name: Send to TestFlight
         run: bundle exec fastlane release_mac
       - name: Keep the build log
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: build-log-mac
           path: |
             buildlog-mac
-            *.pkg
+          retention-days: 3
