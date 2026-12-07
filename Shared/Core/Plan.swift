@@ -83,7 +83,7 @@ enum BlockStyle: String, Codable, CaseIterable {
     case allExceptChosen
 }
 
-/// Ian's set-up: what to lock and when.
+/// the owner's set-up: what to lock and when.
 struct Plan: Codable, Equatable {
     var isOn = true
     /// When true, the bedroom alone is enough: no times needed.
