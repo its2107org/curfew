@@ -123,7 +123,10 @@ final class BedroomSensor: NSObject {
             $0.presence.macName = macName
         }
         if changed { onChange?() }
-        if inBedroom, heard { Blocker.armPresenceWatchdog(lastHeard: now) }
+        if heard && inBedroom {
+            let snapshot = SnapshotStore.load()
+            Blocker.updatePresenceWatchdog(snapshot, locked: snapshot.state(at: now).isLocked)
+        }
     }
 
     private func lost() {

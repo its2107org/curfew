@@ -57,6 +57,7 @@ enum Blocker {
     static func evaluate(lookAhead: TimeInterval = 0) -> CurfewState {
         let snapshot = SnapshotStore.load()
         let state = snapshot.state(at: .now.addingTimeInterval(lookAhead))
+        updatePresenceWatchdog(snapshot, locked: state.isLocked)
         if !SnapshotStore.isDemo {
             if state.isLocked && isAllowed {
                 lock(snapshot.plan.style, selection: loadSelection())
@@ -98,6 +99,8 @@ enum Blocker {
         // Screen Time allows a limited number of schedules; the same times only need one.
         var seen = Set<[Int]>()
         for window in plan.windows where window.isOn && !window.days.isEmpty && window.length >= 15 {
+            // Screen Time watches at most 20 things; keep two for breaks and the quiet-Mac check.
+            guard seen.count < 18 else { break }
             guard seen.insert([window.start, window.end]).inserted else { continue }
             let schedule = DeviceActivitySchedule(
                 intervalStart: DateComponents(hour: window.start / 60, minute: window.start % 60),
@@ -121,36 +124,48 @@ enum Blocker {
     }
 
     /// A one-off Screen Time schedule from now that wakes the monitor `warnBefore` seconds before
-    /// it ends, at `until`.
+    /// it ends, at `until`. (Screen Time needs at least 15 minutes, hence the warning.)
     private static func oneOff(until: Date, warnBefore: TimeInterval) -> DeviceActivitySchedule {
+        let now = Date.now
+        let until = max(until, now.addingTimeInterval(60))
+        let end = max(until.addingTimeInterval(warnBefore), now.addingTimeInterval(15 * 60 + 5))
+        let warning = max(1, Int(end.timeIntervalSince(until)))
         let calendar = Calendar.current
         let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
-        let end = max(until.addingTimeInterval(warnBefore), Date.now.addingTimeInterval(15 * 60 + 5))
         return DeviceActivitySchedule(
-            intervalStart: calendar.dateComponents(fields, from: .now),
+            intervalStart: calendar.dateComponents(fields, from: now),
             intervalEnd: calendar.dateComponents(fields, from: end),
             repeats: false,
-            warningTime: DateComponents(second: Int(end.timeIntervalSince(until)))
+            warningTime: DateComponents(minute: warning / 60, second: warning % 60)
         )
     }
 
     // MARK: - Unlocking if the Mac goes quiet
 
     static let presenceActivity = DeviceActivityName("presence")
-    private static let watchdogKey = "presenceWatchdogArmed"
 
-    /// While the apps are locked, makes sure Curfew is woken once the Mac's signal would count as
+    /// While the apps are locked, makes sure Curfew is woken once the Mac's last signal counts as
     /// old, so the apps unlock even if the Mac sleeps or shuts down without saying goodbye.
-    /// Called each time the Mac is heard; re-arms at most every two minutes.
-    static func armPresenceWatchdog(lastHeard: Date) {
-        guard isAllowed, !SnapshotStore.isDemo, SnapshotStore.load().state().isLocked else { return }
-        let defaults = UserDefaults.standard
-        if let armed = defaults.object(forKey: watchdogKey) as? Date, Date.now.timeIntervalSince(armed) < 120 { return }
-        defaults.set(Date.now, forKey: watchdogKey)
+    /// Re-armed only every five minutes of fresh signal, and stopped once the apps unlock.
+    static func updatePresenceWatchdog(_ snapshot: Snapshot, locked: Bool) {
+        guard isAllowed, !SnapshotStore.isDemo else { return }
         let center = DeviceActivityCenter()
-        center.stopMonitoring([presenceActivity])
+        guard locked, let lastHeard = snapshot.presence.lastHeard else {
+            if snapshot.watchdogFor != nil {
+                center.stopMonitoring([presenceActivity])
+                SnapshotStore.update { $0.watchdogFor = nil }
+            }
+            return
+        }
+        if let armed = snapshot.watchdogFor, lastHeard.timeIntervalSince(armed) < 5 * 60 { return }
         let stale = lastHeard.addingTimeInterval(Presence.staleAfter + 10)
-        try? center.startMonitoring(presenceActivity, during: oneOff(until: stale, warnBefore: 5 * 60))
+        center.stopMonitoring([presenceActivity])
+        do {
+            try center.startMonitoring(presenceActivity, during: oneOff(until: stale, warnBefore: 5 * 60))
+            SnapshotStore.update { $0.watchdogFor = lastHeard }
+        } catch {
+            SnapshotStore.update { $0.watchdogFor = nil }
+        }
     }
 
     static func endBreak() {

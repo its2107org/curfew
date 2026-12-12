@@ -45,7 +45,7 @@ final class AppModel {
         tick()
         ticker?.invalidate()
         ticker = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
-            Task { @MainActor in AppModel.shared.tick() }
+            Task { @MainActor in AppModel.shared.tick(followLock: true) }
         }
     }
 
@@ -55,14 +55,14 @@ final class AppModel {
         sensor.setLive(false)
     }
 
-    func tick() {
+    /// `followLock` (the 5-second timer only): if bedtime starts or ends, or a break runs out, while
+    /// Curfew is on screen, make the real lock match what the screen now says.
+    func tick(followLock: Bool = false) {
         let wasLocked = state.isLocked
         now = .now
         let fresh = SnapshotStore.load()
         if fresh != snapshot { snapshot = fresh }
-        // Bedtime starting or ending, or a break running out, while Curfew is on screen:
-        // make the real lock match what the screen now says.
-        if state.isLocked != wasLocked { Blocker.evaluate() }
+        if followLock && state.isLocked != wasLocked { Blocker.evaluate() }
     }
 
     private func presenceChanged() {

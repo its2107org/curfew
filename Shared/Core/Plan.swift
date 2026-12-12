@@ -172,6 +172,8 @@ struct Snapshot: Codable, Equatable {
     var breakUntil: Date?
     /// Whether Apple has allowed Curfew to lock apps on this iPhone.
     var canBlock = false
+    /// The Mac signal time the quiet-Mac check was last set from.
+    var watchdogFor: Date?
 
     func state(at date: Date = .now) -> CurfewState {
         guard plan.isOn else { return .off }
