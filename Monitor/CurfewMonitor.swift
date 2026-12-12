@@ -19,4 +19,16 @@ final class CurfewMonitor: DeviceActivityMonitor {
         }
         Blocker.evaluate(lookAhead: 30)
     }
+
+    /// Fires right when a break ends, or when the Mac's signal has gone quiet for too long
+    /// (the schedules run a little longer because Screen Time needs at least 15 minutes).
+    override func intervalWillEndWarning(for activity: DeviceActivityName) {
+        super.intervalWillEndWarning(for: activity)
+        if activity == Blocker.breakActivity {
+            SnapshotStore.update { snapshot in
+                if let until = snapshot.breakUntil, until <= .now.addingTimeInterval(30) { snapshot.breakUntil = nil }
+            }
+        }
+        Blocker.evaluate()
+    }
 }

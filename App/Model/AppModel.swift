@@ -31,7 +31,7 @@ final class AppModel {
             Task { @MainActor in self?.presenceChanged() }
         }
         if SnapshotStore.isDemo { hasFinishedSetup = !Demo.welcome }
-        if BedroomSensor.wasStarted { sensor.start() }
+        if BedroomSensor.wasStarted || hasFinishedSetup { sensor.start() }
         refreshPermission()
     }
 
@@ -56,9 +56,13 @@ final class AppModel {
     }
 
     func tick() {
+        let wasLocked = state.isLocked
         now = .now
         let fresh = SnapshotStore.load()
         if fresh != snapshot { snapshot = fresh }
+        // Bedtime starting or ending, or a break running out, while Curfew is on screen:
+        // make the real lock match what the screen now says.
+        if state.isLocked != wasLocked { Blocker.evaluate() }
     }
 
     private func presenceChanged() {

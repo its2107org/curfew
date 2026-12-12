@@ -115,15 +115,42 @@ enum Blocker {
         guard isAllowed, !SnapshotStore.isDemo, let until = snapshot.breakUntil else { return }
         let center = DeviceActivityCenter()
         center.stopMonitoring([breakActivity])
+        // Screen Time won't schedule anything shorter than 15 minutes, so the schedule runs a minute
+        // past the break and its one-minute warning is what wakes Curfew right as the break ends.
+        try? center.startMonitoring(breakActivity, during: oneOff(until: until, warnBefore: 60))
+    }
+
+    /// A one-off Screen Time schedule from now that wakes the monitor `warnBefore` seconds before
+    /// it ends, at `until`.
+    private static func oneOff(until: Date, warnBefore: TimeInterval) -> DeviceActivitySchedule {
         let calendar = Calendar.current
         let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
-        // Screen Time won't schedule anything shorter than 15 minutes, so the wake-up runs a minute past the break.
-        let schedule = DeviceActivitySchedule(
+        let end = max(until.addingTimeInterval(warnBefore), Date.now.addingTimeInterval(15 * 60 + 5))
+        return DeviceActivitySchedule(
             intervalStart: calendar.dateComponents(fields, from: .now),
-            intervalEnd: calendar.dateComponents(fields, from: until.addingTimeInterval(60)),
-            repeats: false
+            intervalEnd: calendar.dateComponents(fields, from: end),
+            repeats: false,
+            warningTime: DateComponents(second: Int(end.timeIntervalSince(until)))
         )
-        try? center.startMonitoring(breakActivity, during: schedule)
+    }
+
+    // MARK: - Unlocking if the Mac goes quiet
+
+    static let presenceActivity = DeviceActivityName("presence")
+    private static let watchdogKey = "presenceWatchdogArmed"
+
+    /// While the apps are locked, makes sure Curfew is woken once the Mac's signal would count as
+    /// old, so the apps unlock even if the Mac sleeps or shuts down without saying goodbye.
+    /// Called each time the Mac is heard; re-arms at most every two minutes.
+    static func armPresenceWatchdog(lastHeard: Date) {
+        guard isAllowed, !SnapshotStore.isDemo, SnapshotStore.load().state().isLocked else { return }
+        let defaults = UserDefaults.standard
+        if let armed = defaults.object(forKey: watchdogKey) as? Date, Date.now.timeIntervalSince(armed) < 120 { return }
+        defaults.set(Date.now, forKey: watchdogKey)
+        let center = DeviceActivityCenter()
+        center.stopMonitoring([presenceActivity])
+        let stale = lastHeard.addingTimeInterval(Presence.staleAfter + 10)
+        try? center.startMonitoring(presenceActivity, during: oneOff(until: stale, warnBefore: 5 * 60))
     }
 
     static func endBreak() {

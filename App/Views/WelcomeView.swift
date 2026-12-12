@@ -44,6 +44,9 @@ struct WelcomeView: View {
                 }
 
                 Button {
+                    // Curfew can't tell where the iPhone is without Bluetooth, so start it even if
+                    // the Allow step was skipped (iOS asks for permission once).
+                    model.sensor.start()
                     model.hasFinishedSetup = true
                 } label: {
                     Text("Continue")
