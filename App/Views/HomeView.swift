@@ -4,15 +4,15 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var pickingApps = false
+    @State private var draftSelection = FamilyActivitySelection(includeEntireCategory: true)
     @State private var editing: BedtimeWindow?
     @State private var settingRange = false
 
     var body: some View {
-        @Bindable var model = model
         NavigationStack {
             List {
                 Section {
-                    HeroCard(state: model.state, isOn: Binding(
+                    HeroCard(state: model.state, detail: model.state.detail(at: model.now), isOn: Binding(
                         get: { model.plan.isOn },
                         set: { on in model.change { $0.isOn = on } }
                     ))
@@ -43,8 +43,14 @@ struct HomeView: View {
             }
             .listSectionSpacing(.compact)
             .navigationTitle("Curfew")
-            .familyActivityPicker(isPresented: $pickingApps, selection: $model.selection)
-            .onChange(of: model.selection) { _, new in model.saveSelection(new) }
+            .familyActivityPicker(isPresented: $pickingApps, selection: $draftSelection)
+            .onChange(of: pickingApps) { _, isPresented in
+                if isPresented {
+                    draftSelection = model.selection
+                } else if draftSelection != model.selection {
+                    model.saveSelection(draftSelection)
+                }
+            }
             .sheet(item: $editing) { window in
                 WindowEditor(window: window, isNew: !model.plan.windows.contains { $0.id == window.id })
             }
@@ -61,7 +67,12 @@ struct HomeView: View {
     private var appsSection: some View {
         Section {
             Button {
-                if model.canBlock { pickingApps = true } else { Task { await model.askForScreenTime() } }
+                if model.canBlock {
+                    draftSelection = model.selection
+                    pickingApps = true
+                } else {
+                    Task { await model.askForScreenTime() }
+                }
             } label: {
                 HStack(spacing: 12) {
                     RowIcon(symbol: "square.grid.2x2.fill", colour: .indigo)
@@ -204,6 +215,7 @@ struct HomeView: View {
 
 struct HeroCard: View {
     let state: CurfewState
+    let detail: String
     @Binding var isOn: Bool
 
     var body: some View {
@@ -224,7 +236,7 @@ struct HeroCard: View {
                 Text(state.title)
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     .contentTransition(.opacity)
-                Text(state.detail)
+                Text(detail)
                     .font(.callout)
                     .foregroundStyle(.white.opacity(0.75))
             }

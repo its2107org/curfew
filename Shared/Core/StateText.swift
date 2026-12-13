@@ -25,7 +25,9 @@ extension CurfewState {
         }
     }
 
-    var detail: String {
+    var detail: String { detail(at: .now) }
+
+    func detail(at now: Date) -> String {
         switch self {
         case .off:
             return "Turn it on to lock your apps at bedtime."
@@ -36,13 +38,13 @@ extension CurfewState {
             return "Apps lock again at \(Self.time(until))."
         case .inBedroomFree(let locksAt):
             guard let locksAt else { return "No bedtime set." }
-            return "Apps lock \(Self.when(locksAt))."
+            return "Apps lock \(Self.when(locksAt, now: now))."
         case .away(let untilEnd):
             guard let untilEnd else { return "Apps lock when you go into the bedroom." }
             return "Apps lock if you go into the bedroom before \(Self.time(untilEnd))."
         case .idle(let nextStart):
             guard let nextStart else { return "No bedtime set." }
-            return "Bedtime starts \(Self.when(nextStart))."
+            return "Bedtime starts \(Self.when(nextStart, now: now))."
         }
     }
 

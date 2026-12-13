@@ -9,7 +9,7 @@ final class AppModel {
     static let shared = AppModel()
 
     private(set) var snapshot: Snapshot
-    var selection: FamilyActivitySelection
+    private(set) var selection: FamilyActivitySelection
     private(set) var now = Date.now
     var screenTimeError: String?
     let sensor = BedroomSensor.shared
@@ -21,7 +21,10 @@ final class AppModel {
         didSet { UserDefaults.standard.set(hasFinishedSetup, forKey: "finishedSetup") }
     }
 
+    private var isActive = false
     private var ticker: Timer?
+    private var nextChangeTimer: Timer?
+    private var scheduledNextChange: Date?
 
     private init() {
         Demo.prepareIfRequested()
@@ -38,11 +41,13 @@ final class AppModel {
     // MARK: - Lifecycle
 
     func appBecameActive() {
+        isActive = true
         refreshPermission()
         snapshot = SnapshotStore.load()
         Blocker.scheduleWakeUps(for: snapshot.plan)
         Blocker.evaluate()
         tick()
+        scheduleNextChangeTimer(force: true)
         ticker?.invalidate()
         ticker = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             Task { @MainActor in AppModel.shared.tick(followLock: true) }
@@ -50,12 +55,26 @@ final class AppModel {
     }
 
     func appWentToBackground() {
+        isActive = false
         ticker?.invalidate()
         ticker = nil
+        nextChangeTimer?.invalidate()
+        nextChangeTimer = nil
+        scheduledNextChange = nil
         sensor.setLive(false)
     }
 
-    /// `followLock` (the 5-second timer only): if bedtime starts or ends, or a break runs out, while
+    /// Recomputes state, re-arms timers, re-evaluates blocking, and reloads widgets on midnight,
+    /// DST, manual clock, or time-zone changes.
+    func handleSignificantTimeChange() {
+        now = .now
+        snapshot = SnapshotStore.load()
+        Blocker.scheduleWakeUps(for: snapshot.plan)
+        Blocker.evaluate()
+        scheduleNextChangeTimer(force: true)
+    }
+
+    /// `followLock` (timer callbacks only): if bedtime starts or ends, or a break runs out, while
     /// Curfew is on screen, make the real lock match what the screen now says.
     func tick(followLock: Bool = false) {
         let wasLocked = state.isLocked
@@ -63,6 +82,23 @@ final class AppModel {
         let fresh = SnapshotStore.load()
         if fresh != snapshot { snapshot = fresh }
         if followLock && state.isLocked != wasLocked { Blocker.evaluate() }
+        scheduleNextChangeTimer()
+    }
+
+    private func scheduleNextChangeTimer(force: Bool = false) {
+        guard isActive, let next = state.nextChange else {
+            nextChangeTimer?.invalidate()
+            nextChangeTimer = nil
+            scheduledNextChange = nil
+            return
+        }
+        if !force, scheduledNextChange == next, nextChangeTimer?.isValid == true { return }
+        nextChangeTimer?.invalidate()
+        scheduledNextChange = next
+        let delay = max(0.5, next.timeIntervalSinceNow + 0.5)
+        nextChangeTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
+            Task { @MainActor in AppModel.shared.tick(followLock: true) }
+        }
     }
 
     private func presenceChanged() {
@@ -105,6 +141,7 @@ final class AppModel {
     }
 
     func saveSelection(_ new: FamilyActivitySelection) {
+        guard new != selection else { return }
         selection = new
         if SnapshotStore.isDemo { return }
         Blocker.saveSelection(new)

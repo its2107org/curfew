@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct CurfewApp: App {
@@ -16,6 +17,9 @@ struct CurfewApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                    AppModel.shared.handleSignificantTimeChange()
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
